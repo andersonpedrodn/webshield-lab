@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Início - Portal Acadêmico Demo</title>
+  <link rel="stylesheet" href="vendor/bootstrap.min.css">
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body class="pagina-interna">
+<header class="navbar-pad">
+  <div class="interno">
+    <span class="marca">PAD</span>
+    <nav><a class="link-nav ativo" href="dashboard.html">Início</a><a class="link-nav" href="boletim.html">Boletim</a><a class="link-nav" href="#">Turmas</a><a class="link-nav" href="#">Biblioteca</a><a class="link-nav" href="#">Financeiro</a></nav>
+    <div class="chip-usuario"><img src="img/avatar.png" alt=""><span>Aluno Demo</span></div>
+    <a class="botao-sair" href="index.html">Sair</a>
+  </div>
+</header>
+<main class="pagina">
+  <section class="hero">
+    <img class="avatar" src="img/avatar.png" alt="Foto do aluno">
+    <div>
+      <h1>Olá, Aluno Demo da Silva</h1>
+      <p>Curso Fictício &middot; Bacharelado &middot; Matrícula 0000000000</p>
+      <p>Último acesso: 24/11/2026 às 21:40</p>
+    </div>
+    <div class="selos"><span class="selo">Semestre 2026.2</span><span class="selo">Status: Ativo</span></div>
+  </section>
+
+  <section class="grade-stats">
+    <div class="stat"><div class="rotulo">MC</div><div class="valor">8.42</div><div class="detalhe">Média de conclusão</div></div>
+    <div class="stat"><div class="rotulo">IRA</div><div class="valor">7.6</div><div class="detalhe">Índice de rendimento</div></div>
+    <div class="stat"><div class="rotulo">Frequência</div><div class="valor">91%</div><div class="detalhe">Média no semestre</div></div>
+    <div class="stat"><div class="rotulo">Integralizado</div><div class="valor">48%</div>
+      <div class="trilho"><span class="p-48"></span></div></div>
+  </section>
+
+  <div class="row">
+    <div class="col-lg-8">
+      <section class="cartao">
+        <h2>Turmas do semestre <small>4 componentes</small></h2>
+        <table class="tabela-moderna">
+          <thead><tr><th>Componente</th><th>Local</th><th>Horário</th><th>Situação</th></tr></thead>
+          <tbody>
+          <tr><td><span class="disciplina">Geometria Fictícia</span><span class="professor">Prof. Helena Moura</span></td>
+            <td>Sala A1</td><td>4T56</td><td><span class="badge-pad badge-verde">Em andamento</span></td></tr>
+          <tr><td><span class="disciplina">Introdução à Demonstração</span><span class="professor">Prof. Carlos Lima</span></td>
+            <td>Sala A2</td><td>35T34</td><td><span class="badge-pad badge-verde">Em andamento</span></td></tr>
+          <tr><td><span class="disciplina">Redes Demo</span><span class="professor">Prof. Marina Souza</span></td>
+            <td>Sala A3</td><td>24N12</td><td><span class="badge-pad badge-verde">Em andamento</span></td></tr>
+          <tr><td><span class="disciplina">Sistemas Imaginários</span><span class="professor">Prof. Rafael Costa</span></td>
+            <td>EAD</td><td>24N34</td><td><span class="badge-pad badge-ambar">Atenção</span></td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="cartao">
+        <h2>Próximas atividades <small>ordenadas por data</small></h2>
+        <ul class="linha-tempo">
+        <li><div class="data-bloco"><b>26</b><span>nov</span></div>
+          <div><div class="titulo">3ª Avaliação</div><div class="sub">Redes Demo</div></div>
+          <span class="badge-pad badge-vermelho">1 dia</span></li>
+        <li><div class="data-bloco"><b>01</b><span>dez</span></div>
+          <div><div class="titulo">Projeto final</div><div class="sub">Redes Demo</div></div>
+          <span class="badge-pad badge-ambar">6 dias</span></li>
+        <li><div class="data-bloco"><b>07</b><span>dez</span></div>
+          <div><div class="titulo">Prova escrita</div><div class="sub">Geometria Fictícia</div></div>
+          <span class="badge-pad badge-cinza">12 dias</span></li>
+        <li><div class="data-bloco"><b>09</b><span>dez</span></div>
+          <div><div class="titulo">Atividade extra 4/4</div><div class="sub">Sistemas Imaginários</div></div>
+          <span class="badge-pad badge-cinza">14 dias</span></li>
+        </ul>
+      </section>
+
+      <section class="cartao">
+        <h2>Frequência por componente <small>presença</small></h2>
+        <div class="freq-item"><div class="freq-topo"><span>Sistemas Imaginários</span><span>0 faltas</span></div>
+          <div class="trilho"><span class="verde p-100"></span></div></div>
+        <div class="freq-item"><div class="freq-topo"><span>Introdução à Demonstração</span><span>1 falta</span></div>
+          <div class="trilho"><span class="verde p-94"></span></div></div>
+        <div class="freq-item"><div class="freq-topo"><span>Redes Demo</span><span>2 faltas</span></div>
+          <div class="trilho"><span class="verde p-88"></span></div></div>
+        <div class="freq-item"><div class="freq-topo"><span>Geometria Fictícia</span><span>9 faltas</span></div>
+          <div class="trilho"><span class="vermelho p-44"></span></div></div>
+      </section>
+    </div>
+
+    <div class="col-lg-4">
+      <section class="cartao">
+        <h2>Dados institucionais</h2>
+        <dl class="dados mb-0">
+          <dt>Curso</dt><dd>Curso Fictício - Bacharelado</dd>
+          <dt>Nível</dt><dd>Graduação</dd>
+          <dt>Entrada</dt><dd>2025.1</dd>
+          <dt>Orientador</dt><dd>Profa. Ana Exemplo</dd>
+        </dl>
+      </section>
+
+      <section class="cartao">
+        <h2>Carga horária <small>concluída</small></h2>
+        <div class="freq-item"><div class="freq-topo"><span>Obrigatória</span><span>62%</span></div>
+          <div class="trilho"><span class="p-62"></span></div></div>
+        <div class="freq-item"><div class="freq-topo"><span>Optativa</span><span>25%</span></div>
+          <div class="trilho"><span class="p-25"></span></div></div>
+        <div class="freq-item"><div class="freq-topo"><span>Complementar</span><span>72%</span></div>
+          <div class="trilho"><span class="p-72"></span></div></div>
+      </section>
+
+      <section class="cartao">
+        <h2>Avisos da coordenação</h2>
+        <ul class="lista-aviso">
+          <li>Matrículas extraordinárias abertas<small>20/11/2026</small></li>
+          <li>Calendário de provas finais divulgado<small>18/11/2026</small></li>
+          <li>Manutenção programada do sistema<small>15/11/2026</small></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</main>
+<footer class="rodape-interno">Portal Acadêmico Demo &middot; site fictício para testes acadêmicos &middot; 2026</footer>
+</body>
+</html>
