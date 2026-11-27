@@ -1,7 +1,8 @@
+"""Passo 7: fontes e imagens do CSS também passam por endereços temporários."""
 import re
 import secrets
 import time
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
@@ -17,7 +18,7 @@ NAO_REPASSAR = {"host", "if-modified-since", "if-none-match"}
 
 app = Flask(__name__)
 
-# ID -> {"css": [endereços dos CSS], "expira_em": instante}
+# ID -> {"css": [endereços dos CSS], "expira_em": instante, "assets": [fontes/imagens]}
 ids_validos = {}
 
 
@@ -31,30 +32,33 @@ def criar_id(enderecos_css):
     return novo
 
 
-def caminho_publico(url):
-    """Se a URL aponta pra origem, devolve só o caminho (passa pelo proxy)."""
-    if url.startswith(ORIGEM):
-        return urlparse(url).path
-    return url
+def dados_do_id(id_):
+    """Devolve os dados do ID se ele ainda vale, senão None."""
+    dados = ids_validos.get(id_)
+    if not dados or dados["expira_em"] < time.time():
+        return None
+    return dados
 
 
-def resolver_css(css, css_url):
-    """Deixa os url() absolutos e embute os @import dentro do próprio CSS."""
-    def acertar_url(m):
-        alvo = m.group(2)
-        if alvo.startswith(("data:", "http:", "https:", "//", "#")):
-            return m.group(0)
-        return f'url("{caminho_publico(urljoin(css_url, alvo))}")'
-
-    css = re.sub(r'url\((["\']?)([^"\')]+)\1\)', acertar_url, css)
-
+def resolver_css(css, css_url, id_, assets):
+    """Embute os @import e troca cada url() por um endereço temporário."""
     def embutir(m):
         alvo = urljoin(css_url, m.group(1))
-        completo = alvo if alvo.startswith("http") else ORIGEM + alvo
-        r = requests.get(completo)
-        return resolver_css(r.text, completo) if r.ok else ""
+        r = requests.get(alvo)
+        return resolver_css(r.text, alvo, id_, assets) if r.ok else ""
 
-    return re.sub(r'@import\s+url\(["\']?([^"\')]+)["\']?\)\s*;', embutir, css)
+    # 1º os @import (cada arquivo importado já volta com os url() trocados)
+    css = re.sub(r'@import\s+url\(["\']?([^"\')]+)["\']?\)\s*;', embutir, css)
+
+    def acertar_url(m):
+        alvo = m.group(2)
+        if alvo.startswith(("data:", "http:", "https:", "//", "#", "/__ws/")):
+            return m.group(0)
+        assets.append(urljoin(css_url, alvo))                   # guarda o endereço real
+        return f'url("/__ws/{id_}/a/{len(assets) - 1}")'        # entrega o temporário
+
+    # 2º os url() que sobraram (fontes, imagens)
+    return re.sub(r'url\((["\']?)([^"\')]+)\1\)', acertar_url, css)
 
 
 def reescrever_html(html_bytes, url_da_pagina):
@@ -78,15 +82,29 @@ def reescrever_html(html_bytes, url_da_pagina):
 
 @app.route("/__ws/<id_>")
 def entregar_css(id_):
-    dados = ids_validos.get(id_)
-    if not dados or dados["expira_em"] < time.time():
+    dados = dados_do_id(id_)
+    if not dados:
         return Response("ID inválido ou expirado", status=403)
+    dados["assets"] = []                  # lista de fontes/imagens deste ID
     pedacos = []
     for url in dados["css"]:
         r = requests.get(url)
         if r.ok:
-            pedacos.append(resolver_css(r.text, url))
+            pedacos.append(resolver_css(r.text, url, id_, dados["assets"]))
     return Response("\n".join(pedacos), mimetype="text/css",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.route("/__ws/<id_>/a/<int:n>")
+def entregar_asset(id_, n):
+    dados = dados_do_id(id_)
+    if not dados or n >= len(dados.get("assets", [])):
+        return Response("ID inválido ou expirado", status=403)
+    r = requests.get(dados["assets"][n])
+    if not r.ok:
+        return Response("Arquivo indisponível", status=502)
+    return Response(r.content,
+                    mimetype=r.headers.get("Content-Type", "application/octet-stream"),
                     headers={"Cache-Control": "no-store"})
 
 
