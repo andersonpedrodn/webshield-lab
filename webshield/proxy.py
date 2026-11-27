@@ -106,10 +106,15 @@ def repassar(caminho):
         return Response("Origem indisponível", status=502)
 
     corpo = resp.content
-    if "text/html" in resp.headers.get("Content-Type", ""):
+    eh_html = "text/html" in resp.headers.get("Content-Type", "")
+    if eh_html:
         corpo = reescrever_html(corpo, f"{ORIGEM}/{caminho}")
 
     cabecalhos = [(k, v) for k, v in resp.headers.items() if k.lower() not in IGNORAR]
+    if eh_html:
+        # HTML tem ID temporário dentro: o navegador não pode guardar cópia
+        cabecalhos = [(k, v) for k, v in cabecalhos if k.lower() != "cache-control"]
+        cabecalhos.append(("Cache-Control", "no-store"))
     return Response(corpo, status=resp.status_code, headers=cabecalhos)
 
 
