@@ -1,8 +1,8 @@
-"""Passo 7: fontes e imagens do CSS também passam por endereços temporários."""
+"""Passo 7.5: CSS, fontes e imagens do CSS só saem pelo ID; acesso direto é bloqueado."""
 import re
 import secrets
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -18,8 +18,16 @@ NAO_REPASSAR = {"host", "if-modified-since", "if-none-match"}
 
 app = Flask(__name__)
 
+# Arquivos que nunca devem ser entregues pelo endereço antigo (só pelo ID).
+# Vale a extensão E o tipo: alguns servidores mandam fonte como "octet-stream".
+EXTENSOES_BLOQUEADAS = (".css", ".woff2", ".woff", ".ttf", ".otf", ".eot")
+TIPOS_BLOQUEADOS = ("text/css", "font/", "application/font", "application/x-font")
+
 # ID -> {"css": [endereços dos CSS], "expira_em": instante, "assets": [fontes/imagens]}
 ids_validos = {}
+
+# Caminhos de arquivos que o CSS usa (ex.: "/img/bg.svg"): pedido direto = bloqueado
+caminhos_protegidos = set()
 
 
 def criar_id(enderecos_css):
@@ -54,7 +62,9 @@ def resolver_css(css, css_url, id_, assets):
         alvo = m.group(2)
         if alvo.startswith(("data:", "http:", "https:", "//", "#", "/__ws/")):
             return m.group(0)
-        assets.append(urljoin(css_url, alvo))                   # guarda o endereço real
+        endereco = urljoin(css_url, alvo)
+        assets.append(endereco)                                 # guarda o endereço real
+        caminhos_protegidos.add(urlparse(endereco).path)        # e bloqueia o acesso direto
         return f'url("/__ws/{id_}/a/{len(assets) - 1}")'        # entrega o temporário
 
     # 2º os url() que sobraram (fontes, imagens)
@@ -123,8 +133,14 @@ def repassar(caminho):
     except requests.exceptions.ConnectionError:
         return Response("Origem indisponível", status=502)
 
+    tipo = resp.headers.get("Content-Type", "")
+    if (caminho.lower().endswith(EXTENSOES_BLOQUEADAS)
+            or tipo.startswith(TIPOS_BLOQUEADOS)
+            or f"/{caminho}" in caminhos_protegidos):
+        return Response("Acesso direto bloqueado", status=403)
+
     corpo = resp.content
-    eh_html = "text/html" in resp.headers.get("Content-Type", "")
+    eh_html = "text/html" in tipo
     if eh_html:
         corpo = reescrever_html(corpo, f"{ORIGEM}/{caminho}")
 
