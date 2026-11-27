@@ -8,7 +8,7 @@ import requests
 from bs4 import BeautifulSoup
 from flask import Flask, Response, request
 
-ORIGEM = "http://localhost:8001"   # o portal fictício
+ORIGEM = "http://127.0.0.1:8001"   # o portal fictício
 PORTA = 8003                       # onde o proxy escuta
 TEMPO_DE_VIDA = 60                 # segundos que um ID continua válido
 
