@@ -17,19 +17,23 @@ Antes de rodar, o cenário escolhido e o cenário A precisam estar no ar
 (A=8001, B=8002, C=8003).
 
 Como usar:
-    .venv/bin/python cenarios/atacar.py --cenario B --pagina index.html \\
-        --fase piloto --timeout 120
+    .venv/bin/python cenarios/atacar.py --cenario B --pagina todas \\
+        --fase piloto --repeticoes 3 --timeout 120
     .venv/bin/python cenarios/atacar.py --cenario A --ferramenta controle \\
-        --pagina index.html --fase piloto
+        --pagina todas --fase piloto --repeticoes 3 --timeout 120
+
+Também grava cenarios/ambiente.txt com as versões das ferramentas.
 """
 import argparse
 import csv
+import platform
 import socket
 import subprocess
 import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -42,6 +46,7 @@ RAIZ = Path(__file__).resolve().parent
 PASTA_CLONES = RAIZ / "clones"
 PASTA_CAPTURAS = RAIZ / "capturas"
 ARQ_CSV = RAIZ / "resultados.csv"
+ARQ_AMBIENTE = RAIZ / "ambiente.txt"
 
 CENARIOS = {"A": 8001, "B": 8002, "C": 8003}
 PAGINAS = ["index.html", "dashboard.html", "boletim.html"]
@@ -54,10 +59,10 @@ COLUNAS_CSV = ["data_hora", "fase", "cenario", "ferramenta", "pagina", "execucao
                "diferenca_pixels_pct", "arquivos_baixados", "css_baixado", "observacoes"]
 
 # Cada ferramenta é uma função que recebe (url, pasta) e devolve o comando.
-# Para somar o HTTrack depois, basta uma linha nova aqui:
-#     "httrack": lambda url, pasta: ["httrack", url, "-O", pasta],
+# O HTTrack roda com a configuração padrão, sem nenhuma opção extra.
 FERRAMENTAS = {
     "wget": lambda url, pasta: ["wget", "-m", "-p", "-k", "-P", pasta, url],
+    "httrack": lambda url, pasta: ["httrack", url, "-O", pasta],
 }
 
 
@@ -279,33 +284,66 @@ def executar(navegador, cenario, ferramenta, pagina, fase, timeout):
     return n, pct, arquivos, css, "; ".join(obs)
 
 
+# ---------------------------------------------------------------- etapa 3 ---
+
+def versao_programa(comando):
+    """Primeira linha da saída de `<programa> --version`, ou 'não instalado'."""
+    try:
+        saida = subprocess.run(comando, capture_output=True, text=True, timeout=10)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return "não instalado"
+    linhas = (saida.stdout or saida.stderr).strip().splitlines()
+    return linhas[0] if linhas else "versão não informada"
+
+
+def gravar_ambiente(navegador):
+    """Grava cenarios/ambiente.txt com as versões usadas (refeito a cada execução)."""
+    linhas = [
+        f"data_hora: {datetime.now().isoformat(timespec='seconds')}",
+        f"sistema: {platform.platform()}",
+        f"python: {platform.python_version()}",
+        f"playwright: {version('playwright')}",
+        f"chromium: {navegador.version}",
+        f"pillow: {version('pillow')}",
+        f"wget: {versao_programa(['wget', '--version'])}",
+        f"httrack: {versao_programa(['httrack', '--version'])}",
+    ]
+    ARQ_AMBIENTE.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Etapa 2: ataca um cenário e mede a diferença para o A.")
+    ap = argparse.ArgumentParser(description="Ataca um cenário com uma ferramenta e mede a diferença para o A.")
     ap.add_argument("--cenario", required=True, choices=sorted(CENARIOS))
-    ap.add_argument("--pagina", required=True, choices=PAGINAS)
+    ap.add_argument("--pagina", required=True, choices=PAGINAS + ["todas"])
     ap.add_argument("--ferramenta", default="wget", choices=sorted(FERRAMENTAS) + [CONTROLE])
     ap.add_argument("--fase", required=True, choices=FASES)
-    ap.add_argument("--timeout", type=int, help="segundos para a ferramenta (obrigatório, menos no controle)")
+    ap.add_argument("--repeticoes", required=True, type=int, help="quantas vezes repetir cada página")
+    ap.add_argument("--timeout", required=True, type=int,
+                    help="segundos para a ferramenta (no controle não é usado)")
     args = ap.parse_args()
 
-    if args.ferramenta == CONTROLE:
-        if args.cenario != "A":
-            ap.error("o modo controle só vale para o cenário A")
-    elif args.timeout is None:
-        ap.error("--timeout é obrigatório")
+    if args.repeticoes < 1:
+        ap.error("--repeticoes precisa ser 1 ou mais")
+    if args.ferramenta == CONTROLE and args.cenario != "A":
+        ap.error("o modo controle só vale para o cenário A")
+
+    paginas = PAGINAS if args.pagina == "todas" else [args.pagina]
 
     PASTA_CAPTURAS.mkdir(exist_ok=True)
     with sync_playwright() as p:
         navegador = p.chromium.launch()
         try:
-            if args.ferramenta == CONTROLE:
-                n, pct, obs = executar_controle(navegador, args.pagina, args.fase)
-                print(f"controle #{n} {args.pagina}: diferença={pct}% obs='{obs}'")
-            else:
-                n, pct, arq, css, obs = executar(navegador, args.cenario, args.ferramenta,
-                                                 args.pagina, args.fase, args.timeout)
-                print(f"{args.cenario}/{args.ferramenta}/{args.pagina} #{n}: diferença={pct}% "
-                      f"arquivos={arq} css={css} obs='{obs}'")
+            gravar_ambiente(navegador)
+            for repeticao in range(args.repeticoes):
+                for pagina in paginas:
+                    if args.ferramenta == CONTROLE:
+                        n, pct, obs = executar_controle(navegador, pagina, args.fase)
+                        print(f"controle #{n} {pagina}: diferença={pct}% obs='{obs}'")
+                    else:
+                        n, pct, arq, css, obs = executar(navegador, args.cenario, args.ferramenta,
+                                                         pagina, args.fase, args.timeout)
+                        print(f"{args.cenario}/{args.ferramenta}/{pagina} #{n}: diferença={pct}% "
+                              f"arquivos={arq} css={css} obs='{obs}'")
         finally:
             navegador.close()
 

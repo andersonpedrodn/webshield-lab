@@ -1,0 +1,8 @@
+data_hora: 2026-11-27T19:30:50
+sistema: Windows-11-10.0.26200-SP0
+python: 3.12.7
+playwright: 1.60.0
+chromium: 148.0.7778.96
+pillow: 11.3.0
+wget: GNU Wget 1.25.0 built on mingw32.
+httrack: HTTrack version 3.51-0
