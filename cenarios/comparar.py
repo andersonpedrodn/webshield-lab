@@ -15,26 +15,44 @@ os pixels diferentes aparecem em branco).
 """
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 PAGINAS = ["index.html", "dashboard.html", "boletim.html"]
-URL_A = "http://localhost:8001"     # portal original
-URL_B = "http://localhost:8002"     # portal ofuscado
+URL_A = "http://127.0.0.1:8001"     # portal original
+URL_B = "http://127.0.0.1:8002"     # portal ofuscado
 LIMITE = 1.0                        # acima de 1% de pixels diferentes = falha
 TELA = {"width": 1280, "height": 900}   # tamanho da janela, igual nas duas
 
 PASTA = Path(__file__).resolve().parent / "capturas"
 
 
-def capturar(navegador, url, destino):
-    """Abre a página, espera tudo carregar (inclusive a fonte) e tira o screenshot."""
+def capturar(navegador, url, destino, bloquear_portas=()):
+    """Abre a página, espera tudo carregar (inclusive a fonte) e tira o screenshot.
+
+    bloquear_portas (opcional): requisições para 127.0.0.1/localhost nessas
+    portas são canceladas. Devolve a lista de URLs que foram bloqueadas.
+    """
+    bloqueadas = []
     pagina = navegador.new_page(viewport=TELA)
+
+    if bloquear_portas:
+        def filtro(rota):
+            alvo = urlparse(rota.request.url)
+            if alvo.hostname in ("127.0.0.1", "localhost") and alvo.port in bloquear_portas:
+                bloqueadas.append(rota.request.url)
+                rota.abort()                              # cancela a requisição
+            else:
+                rota.continue_()                          # deixa passar
+        pagina.route("**/*", filtro)                      # vale para toda requisição da página
+
     pagina.goto(url, wait_until="networkidle")           # espera as requisições acabarem
     pagina.evaluate("document.fonts.ready.then(() => true)")   # espera as fontes
     pagina.screenshot(path=str(destino), full_page=True)       # página inteira, não só a janela
     pagina.close()
+    return bloqueadas
 
 
 def comparar_imagens(caminho_a, caminho_b, caminho_diff):

@@ -1,28 +1,57 @@
 """Ataca um cenário com uma ferramenta de clonagem e mede o resultado.
 
-ETAPA 1 (esta versão): cria a pasta do clone, roda o wget, acha a pasta que o
-wget criou e serve essa pasta em 127.0.0.1:9000.
+Fluxo de cada execução:
+  1. cria uma pasta de clone nova e vazia
+  2. (cenário C) aquece o proxy abrindo cada página uma vez
+  3. roda a ferramenta (wget) contra o cenário
+  4. acha a pasta que a ferramenta criou
+  5. serve essa pasta em 127.0.0.1:9000
+  6. abre o clone no Chromium, bloqueando as portas 8001, 8002 e 8003
+  7. compara o screenshot com o do cenário A
+  8. grava uma linha em cenarios/resultados.csv
 
-Antes de rodar, o cenário escolhido precisa estar no ar (A=8001, B=8002, C=8003).
+Modo controle (--ferramenta controle): captura o cenário A duas vezes e compara
+as duas capturas, para medir o ruído natural da renderização.
 
-Como usar (teste da etapa 1):
-    .venv/bin/python cenarios/atacar.py --cenario A --pagina index.html --timeout 120
+Antes de rodar, o cenário escolhido e o cenário A precisam estar no ar
+(A=8001, B=8002, C=8003).
+
+Como usar:
+    .venv/bin/python cenarios/atacar.py --cenario B --pagina index.html \\
+        --fase piloto --timeout 120
+    .venv/bin/python cenarios/atacar.py --cenario A --ferramenta controle \\
+        --pagina index.html --fase piloto
 """
 import argparse
+import csv
 import socket
 import subprocess
 import sys
 import time
-import urllib.request
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+from comparar import capturar, comparar_imagens
 
 RAIZ = Path(__file__).resolve().parent
 PASTA_CLONES = RAIZ / "clones"
+PASTA_CAPTURAS = RAIZ / "capturas"
+ARQ_CSV = RAIZ / "resultados.csv"
 
 CENARIOS = {"A": 8001, "B": 8002, "C": 8003}
 PAGINAS = ["index.html", "dashboard.html", "boletim.html"]
 PORTA_CLONE = 9000                      # onde o clone é servido para o Playwright
+PORTAS_BLOQUEADAS = tuple(CENARIOS.values())    # o clone não pode buscar nada na origem
+FASES = ["piloto", "oficial"]
+CONTROLE = "controle"                   # "ferramenta" do modo controle
+
+COLUNAS_CSV = ["data_hora", "fase", "cenario", "ferramenta", "pagina", "execucao",
+               "diferenca_pixels_pct", "arquivos_baixados", "css_baixado", "observacoes"]
 
 # Cada ferramenta é uma função que recebe (url, pasta) e devolve o comando.
 # Para somar o HTTrack depois, basta uma linha nova aqui:
@@ -31,6 +60,8 @@ FERRAMENTAS = {
     "wget": lambda url, pasta: ["wget", "-m", "-p", "-k", "-P", pasta, url],
 }
 
+
+# ---------------------------------------------------------------- etapa 1 ---
 
 def proxima_execucao(cenario, ferramenta, pagina):
     """Devolve o próximo número de execução (1, 2, 3...) sem sobrescrever nada."""
@@ -128,32 +159,155 @@ def servir_pasta(pasta, porta=PORTA_CLONE):
             time.sleep(0.1)
 
 
+# ---------------------------------------------------------------- etapa 2 ---
+
+def nome_base(pagina):
+    """'index.html' -> 'index' (usado nos nomes dos arquivos de captura)."""
+    return pagina.replace(".html", "")
+
+
+def aquecer_proxy(navegador, porta):
+    """Abre cada página uma vez, para o proxy (cenário C) já ter o CSS em cache."""
+    for pagina in PAGINAS:
+        aba = navegador.new_page()
+        aba.goto(f"http://127.0.0.1:{porta}/{pagina}", wait_until="networkidle")
+        aba.close()
+
+
+def capturar_referencia_a(navegador, pagina):
+    """Tira o screenshot do cenário A desta página e devolve o caminho do arquivo."""
+    destino = PASTA_CAPTURAS / f"{nome_base(pagina)}_A_ref.png"
+    capturar(navegador, f"http://127.0.0.1:{CENARIOS['A']}/{pagina}", destino)
+    return destino
+
+
+def medir_diferenca(arq_a, arq_b, arq_diff):
+    """Devolve (pct_texto, observacao). pct_texto fica vazio se os tamanhos não batem."""
+    resultado = comparar_imagens(arq_a, arq_b, arq_diff)
+    if resultado is None:
+        tam_a, tam_b = Image.open(arq_a).size, Image.open(arq_b).size
+        return "", f"tamanhos diferentes: {tam_a[0]}x{tam_a[1]} vs {tam_b[0]}x{tam_b[1]}"
+    diferentes, total = resultado
+    return f"{100 * diferentes / total:.3f}", ""    # diferença bruta, sem limiar
+
+
+def resumo_bloqueadas(urls):
+    """Texto curto com as requisições bloqueadas (porta + caminho, sem repetir)."""
+    if not urls:
+        return ""
+    caminhos = []
+    for u in urls:
+        alvo = urlparse(u)
+        caminho = f":{alvo.port}{alvo.path}"        # ex.: ":8001/css/main.css"
+        if caminho not in caminhos:
+            caminhos.append(caminho)
+    return f"bloqueadas={len(urls)}: " + " ".join(caminhos[:5])
+
+
+def gravar_linha(fase, cenario, ferramenta, pagina, execucao, diferenca="",
+                 arquivos="", css="", observacoes=""):
+    """Acrescenta uma linha em resultados.csv (e escreve o cabeçalho se for a primeira)."""
+    novo = not ARQ_CSV.exists()
+    with open(ARQ_CSV, "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if novo:
+            w.writerow(COLUNAS_CSV)
+        w.writerow([datetime.now().isoformat(timespec="seconds"), fase, cenario, ferramenta,
+                    pagina, execucao, diferenca, arquivos, css, observacoes])
+
+
+def proxima_execucao_controle(pagina):
+    """Número da próxima linha de controle desta página (o controle não tem pasta de clone)."""
+    if not ARQ_CSV.exists():
+        return 1
+    with open(ARQ_CSV, newline="", encoding="utf-8") as f:
+        feitas = [l for l in csv.DictReader(f)
+                  if l["ferramenta"] == CONTROLE and l["pagina"] == pagina]
+    return len(feitas) + 1
+
+
+def executar_controle(navegador, pagina, fase):
+    """Captura o cenário A duas vezes e compara, para medir o ruído da renderização."""
+    n = proxima_execucao_controle(pagina)
+    base = nome_base(pagina)
+    url = f"http://127.0.0.1:{CENARIOS['A']}/{pagina}"
+    captura_1 = PASTA_CAPTURAS / f"{base}_controle_{n}_1.png"
+    captura_2 = PASTA_CAPTURAS / f"{base}_controle_{n}_2.png"
+    capturar(navegador, url, captura_1)
+    capturar(navegador, url, captura_2)
+    pct, obs = medir_diferenca(captura_1, captura_2, PASTA_CAPTURAS / f"{base}_controle_{n}_diff.png")
+    gravar_linha(fase, "A", CONTROLE, pagina, n, diferenca=pct, observacoes=obs)
+    return n, pct, obs
+
+
+def executar(navegador, cenario, ferramenta, pagina, fase, timeout):
+    """Uma execução completa de ataque. Sempre grava uma linha, mesmo se algo falhar."""
+    n = proxima_execucao(cenario, ferramenta, pagina)
+    pasta = pasta_nova(cenario, ferramenta, pagina, n)
+    url = f"http://127.0.0.1:{CENARIOS[cenario]}/{pagina}"
+    obs = []
+    pct, arquivos, css = "", "", ""
+
+    if cenario == "C":
+        aquecer_proxy(navegador, CENARIOS["C"])
+
+    _, aviso = rodar_ferramenta(ferramenta, url, pasta, timeout)
+    if aviso:
+        obs.append(aviso)
+
+    clone = achar_pasta_clone(pasta, pagina)
+    if clone is None or not (clone / pagina).exists():
+        obs.append("página não encontrada no clone")
+    else:
+        arquivos = sum(1 for p in clone.rglob("*") if p.is_file())
+        css = "sim" if any(clone.rglob("*.css")) else "não"
+        try:
+            with servir_pasta(clone):
+                captura = PASTA_CAPTURAS / f"{cenario}_{ferramenta}_{nome_base(pagina)}_{n}.png"
+                bloqueadas = capturar(navegador, f"http://127.0.0.1:{PORTA_CLONE}/{pagina}",
+                                      captura, PORTAS_BLOQUEADAS)
+            if bloqueadas:
+                obs.append(resumo_bloqueadas(bloqueadas))
+            referencia = capturar_referencia_a(navegador, pagina)
+            pct, aviso = medir_diferenca(referencia, captura, captura.with_name(captura.stem + "_diff.png"))
+            if aviso:
+                obs.append(aviso)
+        except Exception as erro:           # qualquer falha de render vira observação
+            obs.append(f"erro ao renderizar: {erro}")
+
+    gravar_linha(fase, cenario, ferramenta, pagina, n, pct, arquivos, css, "; ".join(obs))
+    return n, pct, arquivos, css, "; ".join(obs)
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Etapa 1: clona, acha a pasta e serve o clone.")
+    ap = argparse.ArgumentParser(description="Etapa 2: ataca um cenário e mede a diferença para o A.")
     ap.add_argument("--cenario", required=True, choices=sorted(CENARIOS))
     ap.add_argument("--pagina", required=True, choices=PAGINAS)
-    ap.add_argument("--ferramenta", default="wget", choices=sorted(FERRAMENTAS))
-    ap.add_argument("--timeout", required=True, type=int, help="segundos para a ferramenta")
+    ap.add_argument("--ferramenta", default="wget", choices=sorted(FERRAMENTAS) + [CONTROLE])
+    ap.add_argument("--fase", required=True, choices=FASES)
+    ap.add_argument("--timeout", type=int, help="segundos para a ferramenta (obrigatório, menos no controle)")
     args = ap.parse_args()
 
-    url = f"http://127.0.0.1:{CENARIOS[args.cenario]}/{args.pagina}"
-    n = proxima_execucao(args.cenario, args.ferramenta, args.pagina)
-    pasta = pasta_nova(args.cenario, args.ferramenta, args.pagina, n)
-    print(f"1. pasta da execução: {pasta}")
+    if args.ferramenta == CONTROLE:
+        if args.cenario != "A":
+            ap.error("o modo controle só vale para o cenário A")
+    elif args.timeout is None:
+        ap.error("--timeout é obrigatório")
 
-    codigo, obs = rodar_ferramenta(args.ferramenta, url, pasta, args.timeout)
-    print(f"2. {args.ferramenta} terminou. código={codigo} obs='{obs}'")
-
-    clone = achar_pasta_clone(pasta, args.pagina)
-    if clone is None:
-        raise SystemExit("PARE: não achei a pasta do clone.")
-    arquivos = sum(1 for p in clone.rglob("*") if p.is_file())
-    print(f"3. pasta do clone: {clone.name} ({arquivos} arquivos)")
-
-    with servir_pasta(clone):
-        resposta = urllib.request.urlopen(f"http://127.0.0.1:{PORTA_CLONE}/{args.pagina}")
-        print(f"4. servidor do clone respondeu HTTP {resposta.status} ({len(resposta.read())} bytes)")
-    print(f"5. servidor encerrado. porta {PORTA_CLONE} livre: {not porta_ocupada(PORTA_CLONE)}")
+    PASTA_CAPTURAS.mkdir(exist_ok=True)
+    with sync_playwright() as p:
+        navegador = p.chromium.launch()
+        try:
+            if args.ferramenta == CONTROLE:
+                n, pct, obs = executar_controle(navegador, args.pagina, args.fase)
+                print(f"controle #{n} {args.pagina}: diferença={pct}% obs='{obs}'")
+            else:
+                n, pct, arq, css, obs = executar(navegador, args.cenario, args.ferramenta,
+                                                 args.pagina, args.fase, args.timeout)
+                print(f"{args.cenario}/{args.ferramenta}/{args.pagina} #{n}: diferença={pct}% "
+                      f"arquivos={arq} css={css} obs='{obs}'")
+        finally:
+            navegador.close()
 
 
 if __name__ == "__main__":
