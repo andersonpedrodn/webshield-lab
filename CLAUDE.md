@@ -15,7 +15,7 @@ elevar o custo da clonagem, não eliminá-la.
 - `portal/` — site fictício (a origem)
 - `webshield/` — o proxy
 - `ataques/` — scripts de clonagem
-- `medicacao/` — resultados das medições (nome atual da pasta no disco)
+- `medicao/` — resultados das medições (nome atual da pasta no disco)
 - `docs/` — documentação
 
 ## Cenários de teste
