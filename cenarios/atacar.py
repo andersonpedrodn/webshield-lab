@@ -30,6 +30,7 @@ Também grava cenarios/ambiente.txt com as versões das ferramentas.
 """
 import argparse
 import csv
+import hashlib
 import os
 import platform
 import shutil
@@ -37,6 +38,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
@@ -69,6 +71,13 @@ SINGLEFILE = "singlefile_manual"
 PASTA_SINGLEFILE = RAIZ / "singlefile_manual"
 AVISO_SINGLEFILE = ("captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras "
                     "extensões ativas (elemento injetado por uma delas aparece nas cópias)")
+
+# Captura manual no DevTools (aba anônima): C_index.html (Copy outerHTML) + "0" (a fonte).
+# Só vale para C x index.html. Os dois arquivos são copiados sem mudar nenhum byte.
+DEVTOOLS = "devtools_manual"
+PASTA_DEVTOOLS = RAIZ / "devtools_manual" / "C_index_anonimo"
+AVISO_DEVTOOLS = ("captura manual com DevTools em aba anônima (Copy outerHTML + fonte salva "
+                  "à mão), sem correção da URL da fonte")
 
 COLUNAS_CSV = ["data_hora", "fase", "cenario", "ferramenta", "pagina", "execucao",
                "diferenca_pixels_pct", "arquivos_baixados", "css_baixado", "observacoes"]
@@ -390,6 +399,53 @@ def executar_singlefile(navegador, cenario, pagina, fase):
     return n, pct, arquivos, css, "; ".join(obs)
 
 
+def hash_do_arquivo(caminho):
+    return hashlib.sha256(Path(caminho).read_bytes()).hexdigest()
+
+
+def executar_devtools(navegador, fase, timeout):
+    """Mede a captura manual do DevTools (C x index.html). Sempre grava uma linha."""
+    cenario, pagina, n = "C", "index.html", 1
+    obs = [AVISO_DEVTOOLS, f"timeout informado: {timeout}s"]
+    pct, arquivos, css = "", "", ""
+
+    # Os nomes têm que bater exatamente, maiúsculas incluídas
+    existentes = os.listdir(PASTA_DEVTOOLS) if PASTA_DEVTOOLS.exists() else []
+    faltando = [nome for nome in ("C_index.html", "0") if nome not in existentes]
+    if faltando:
+        obs.append(f"arquivo não encontrado: {', '.join(faltando)}")
+    else:
+        pasta = pasta_nova(cenario, DEVTOOLS, pagina, n)
+        clone = pasta / f"127.0.0.1_{CENARIOS[cenario]}"
+        clone.mkdir()
+        # C_index.html vira index.html; a fonte "0" fica ao lado, sem renomear
+        shutil.copyfile(PASTA_DEVTOOLS / "C_index.html", clone / pagina)
+        shutil.copyfile(PASTA_DEVTOOLS / "0", clone / "0")
+        if (hash_do_arquivo(PASTA_DEVTOOLS / "C_index.html") != hash_do_arquivo(clone / pagina)
+                or hash_do_arquivo(PASTA_DEVTOOLS / "0") != hash_do_arquivo(clone / "0")):
+            raise SystemExit("PARE: a cópia não ficou idêntica ao original.")
+        arquivos = sum(1 for p in clone.rglob("*") if p.is_file())
+        css = "sim" if any(clone.rglob("*.css")) else "não"
+        inicio = time.time()
+        try:
+            with servir_pasta(clone):
+                captura = PASTA_CAPTURAS / f"{cenario}_{DEVTOOLS}_{nome_base(pagina)}_{n}.png"
+                bloqueadas = capturar(navegador, f"http://127.0.0.1:{PORTA_CLONE}/{pagina}",
+                                      captura, PORTAS_BLOQUEADAS)
+            print(f"renderização: {time.time() - inicio:.1f}s")
+            if bloqueadas:
+                obs.append(resumo_bloqueadas(bloqueadas))
+            referencia = capturar_referencia_a(navegador, pagina)
+            pct, aviso = medir_diferenca(referencia, captura, captura.with_name(captura.stem + "_diff.png"))
+            if aviso:
+                obs.append(aviso)
+        except Exception as erro:           # qualquer falha de render vira observação
+            obs.append(f"erro ao renderizar após {time.time() - inicio:.1f}s: {erro}")
+
+    gravar_linha(fase, cenario, DEVTOOLS, pagina, n, pct, arquivos, css, "; ".join(obs))
+    return n, pct, arquivos, css, "; ".join(obs)
+
+
 # ---------------------------------------------------------------- etapa 3 ---
 
 def versao_programa(comando):
@@ -422,7 +478,7 @@ def main():
     ap.add_argument("--cenario", required=True, choices=sorted(CENARIOS))
     ap.add_argument("--pagina", required=True, choices=PAGINAS + ["todas"])
     ap.add_argument("--ferramenta", default="wget",
-                    choices=sorted(FERRAMENTAS) + [CONTROLE, SINGLEFILE])
+                    choices=sorted(FERRAMENTAS) + [CONTROLE, SINGLEFILE, DEVTOOLS])
     ap.add_argument("--fase", required=True, choices=FASES)
     ap.add_argument("--repeticoes", required=True, type=int, help="quantas vezes repetir cada página")
     ap.add_argument("--timeout", required=True, type=int,
@@ -444,6 +500,15 @@ def main():
             ap.error(f"já existe linha no CSV para {args.cenario}/{SINGLEFILE}/"
                      f"{', '.join(repetidas)} na fase {args.fase}. Não vou gravar de novo.")
 
+    if args.ferramenta == DEVTOOLS:
+        if args.repeticoes != 1:
+            ap.error("captura manual: só existe uma captura, use --repeticoes 1")
+        if args.cenario != "C" or args.pagina != "index.html":
+            ap.error("devtools_manual só vale para --cenario C --pagina index.html")
+        if ja_gravada(args.fase, "C", DEVTOOLS, "index.html"):
+            ap.error(f"já existe linha no CSV para C/{DEVTOOLS}/index.html na fase "
+                     f"{args.fase}. Não vou gravar de novo.")
+
     PASTA_CAPTURAS.mkdir(exist_ok=True)
     with sync_playwright() as p:
         navegador = p.chromium.launch()
@@ -459,6 +524,10 @@ def main():
                                                                     pagina, args.fase)
                         print(f"{args.cenario}/{SINGLEFILE}/{pagina} #{n}: diferença={pct}% "
                               f"arquivos={arq} css={css}")
+                    elif args.ferramenta == DEVTOOLS:
+                        n, pct, arq, css, obs = executar_devtools(navegador, args.fase, args.timeout)
+                        print(f"{args.cenario}/{DEVTOOLS}/{pagina} #{n}: diferença={pct}% "
+                              f"arquivos={arq} css={css} obs='{obs}'")
                     else:
                         n, pct, arq, css, obs = executar(navegador, args.cenario, args.ferramenta,
                                                          pagina, args.fase, args.timeout)

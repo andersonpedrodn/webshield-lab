@@ -104,3 +104,4 @@ data_hora,fase,cenario,ferramenta,pagina,execucao,diferenca_pixels_pct,arquivos_
 2026-11-27T23:47:23,piloto,C,singlefile_manual,index.html,1,0.016,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
 2026-11-27T23:47:25,piloto,C,singlefile_manual,dashboard.html,1,0.204,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
 2026-11-27T23:47:28,piloto,C,singlefile_manual,boletim.html,1,0.000,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
+2026-11-28T06:51:53,piloto,C,devtools_manual,index.html,1,1.826,2,não,"captura manual com DevTools em aba anônima (Copy outerHTML + fonte salva à mão), sem correção da URL da fonte; timeout informado: 120s"
