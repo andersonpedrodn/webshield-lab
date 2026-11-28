@@ -68,6 +68,8 @@ FERRAMENTAS = {
     "httrack": lambda url, pasta: ["httrack", url, "-O", pasta],
     # navegador headless (Playwright): salva o HTML renderizado e o que a página carregou
     "headless": lambda url, pasta: [sys.executable, str(RAIZ / "clonar_headless.py"), url, pasta],
+    # script próprio (requests + regex), sem navegador
+    "script": lambda url, pasta: [sys.executable, str(RAIZ / "clonar_script.py"), url, pasta],
 }
 
 
