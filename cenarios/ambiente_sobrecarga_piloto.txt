@@ -1,0 +1,17 @@
+data_hora: 2026-11-28T07:38:47
+fase: piloto
+repeticoes: 1
+sistema: Windows-11-10.0.26200-SP0
+python: 3.12.7
+playwright: 1.60.0
+chromium: 148.0.7778.96
+navegador: headless, janela 1280x900, sem extensões
+throttling: nenhum (sem limitação de rede nem de CPU)
+rede: 127.0.0.1, sem latência nem perda simuladas
+servidor A e B: http.server do Python (python -m http.server)
+servidor C: Flask 3.1.3 / Werkzeug 3.1.9 (servidor de desenvolvimento)
+cache frio: contexto novo do navegador, 1ª carga
+cache quente: 2ª carga (aba nova) no mesmo contexto da fria
+C: 1 carga de aquecimento por página, descartada, antes das medições (para os caminhos do CSS já estarem protegidos no proxy)
+ordem: em cada repetição, página por página, A, B e C seguidos (frio e quente de cada um)
+atraso_loader_ms: t_style_ms - responseEnd do documento (só no C). t_style_ms: instante em que o 1º <style> entra no DOM (MutationObserver)
