@@ -95,3 +95,12 @@ data_hora,fase,cenario,ferramenta,pagina,execucao,diferenca_pixels_pct,arquivos_
 2026-11-27T22:42:50,piloto,B,script,dashboard.html,1,0.000,7,sim,
 2026-11-27T22:42:55,piloto,C,script,index.html,1,0.000,4,não,
 2026-11-27T22:43:01,piloto,C,script,dashboard.html,1,0.000,5,não,
+2026-11-27T23:47:07,piloto,A,singlefile_manual,index.html,1,0.016,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
+2026-11-27T23:47:09,piloto,A,singlefile_manual,dashboard.html,1,0.204,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
+2026-11-27T23:47:12,piloto,A,singlefile_manual,boletim.html,1,0.000,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
+2026-11-27T23:47:15,piloto,B,singlefile_manual,index.html,1,0.016,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
+2026-11-27T23:47:17,piloto,B,singlefile_manual,dashboard.html,1,0.204,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
+2026-11-27T23:47:20,piloto,B,singlefile_manual,boletim.html,1,0.000,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
+2026-11-27T23:47:23,piloto,C,singlefile_manual,index.html,1,0.016,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
+2026-11-27T23:47:25,piloto,C,singlefile_manual,dashboard.html,1,0.204,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"
+2026-11-27T23:47:28,piloto,C,singlefile_manual,boletim.html,1,0.000,1,não,"captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras extensões ativas (elemento injetado por uma delas aparece nas cópias)"

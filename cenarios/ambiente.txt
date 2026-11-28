@@ -1,4 +1,4 @@
-data_hora: 2026-11-27T22:42:56
+data_hora: 2026-11-27T23:47:20
 sistema: Windows-11-10.0.26200-SP0
 python: 3.12.7
 playwright: 1.60.0

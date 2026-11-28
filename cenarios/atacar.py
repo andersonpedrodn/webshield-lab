@@ -13,6 +13,10 @@ Fluxo de cada execução:
 Modo controle (--ferramenta controle): captura o cenário A duas vezes e compara
 as duas capturas, para medir o ruído natural da renderização.
 
+Modo singlefile_manual: o clone é um arquivo só, capturado à mão pelo usuário
+(cenarios/singlefile_manual/<cenario>_<pagina>). Não baixa nada: serve o arquivo,
+renderiza, compara com o A e grava a linha. Recusa se a combinação já está no CSV.
+
 Antes de rodar, o cenário escolhido e o cenário A precisam estar no ar
 (A=8001, B=8002, C=8003).
 
@@ -28,6 +32,7 @@ import argparse
 import csv
 import os
 import platform
+import shutil
 import socket
 import subprocess
 import sys
@@ -57,6 +62,13 @@ PORTA_CLONE = 9000                      # onde o clone é servido para o Playwri
 PORTAS_BLOQUEADAS = tuple(CENARIOS.values())    # o clone não pode buscar nada na origem
 FASES = ["piloto", "oficial"]
 CONTROLE = "controle"                   # "ferramenta" do modo controle
+
+# Captura manual: o clone já existe em cenarios/singlefile_manual/<cenario>_<pagina>
+# (um arquivo só, com tudo embutido). Não há nada para baixar.
+SINGLEFILE = "singlefile_manual"
+PASTA_SINGLEFILE = RAIZ / "singlefile_manual"
+AVISO_SINGLEFILE = ("captura manual com a extensão SingleFile 1.41.1 no Chrome, com outras "
+                    "extensões ativas (elemento injetado por uma delas aparece nas cópias)")
 
 COLUNAS_CSV = ["data_hora", "fase", "cenario", "ferramenta", "pagina", "execucao",
                "diferenca_pixels_pct", "arquivos_baixados", "css_baixado", "observacoes"]
@@ -331,6 +343,53 @@ def executar(navegador, cenario, ferramenta, pagina, fase, timeout):
     return n, pct, arquivos, css, "; ".join(obs)
 
 
+def ja_gravada(fase, cenario, ferramenta, pagina):
+    """True se o CSV já tem uma linha com essa combinação (cenario, ferramenta, pagina, fase)."""
+    if not ARQ_CSV.exists():
+        return False
+    with open(ARQ_CSV, newline="", encoding="utf-8") as f:
+        return any(l["fase"] == fase and l["cenario"] == cenario
+                   and l["ferramenta"] == ferramenta and l["pagina"] == pagina
+                   for l in csv.DictReader(f))
+
+
+def executar_singlefile(navegador, cenario, pagina, fase):
+    """Mede um clone que é um arquivo só (captura manual). Sempre grava uma linha."""
+    n = 1                                   # só existe uma captura manual de cada página
+    obs = [AVISO_SINGLEFILE]
+    pct, arquivos, css = "", "", ""
+
+    # O nome tem que bater exatamente, maiúsculas incluídas (o disco do Windows não diferencia)
+    nome = f"{cenario}_{pagina}"
+    existentes = os.listdir(PASTA_SINGLEFILE) if PASTA_SINGLEFILE.exists() else []
+    if nome not in existentes:
+        obs.append(f"arquivo não encontrado: singlefile_manual/{nome}")
+    else:
+        # Copia o arquivo para uma pasta de execução, igual às outras ferramentas
+        pasta = pasta_nova(cenario, SINGLEFILE, pagina, n)
+        clone = pasta / f"127.0.0.1_{CENARIOS[cenario]}"
+        clone.mkdir()
+        shutil.copyfile(PASTA_SINGLEFILE / nome, clone / pagina)
+        arquivos = sum(1 for p in clone.rglob("*") if p.is_file())
+        css = "sim" if any(clone.rglob("*.css")) else "não"
+        try:
+            with servir_pasta(clone):
+                captura = PASTA_CAPTURAS / f"{cenario}_{SINGLEFILE}_{nome_base(pagina)}_{n}.png"
+                bloqueadas = capturar(navegador, f"http://127.0.0.1:{PORTA_CLONE}/{pagina}",
+                                      captura, PORTAS_BLOQUEADAS)
+            if bloqueadas:
+                obs.append(resumo_bloqueadas(bloqueadas))
+            referencia = capturar_referencia_a(navegador, pagina)
+            pct, aviso = medir_diferenca(referencia, captura, captura.with_name(captura.stem + "_diff.png"))
+            if aviso:
+                obs.append(aviso)
+        except Exception as erro:           # qualquer falha de render vira observação
+            obs.append(f"erro ao renderizar: {erro}")
+
+    gravar_linha(fase, cenario, SINGLEFILE, pagina, n, pct, arquivos, css, "; ".join(obs))
+    return n, pct, arquivos, css, "; ".join(obs)
+
+
 # ---------------------------------------------------------------- etapa 3 ---
 
 def versao_programa(comando):
@@ -362,7 +421,8 @@ def main():
     ap = argparse.ArgumentParser(description="Ataca um cenário com uma ferramenta e mede a diferença para o A.")
     ap.add_argument("--cenario", required=True, choices=sorted(CENARIOS))
     ap.add_argument("--pagina", required=True, choices=PAGINAS + ["todas"])
-    ap.add_argument("--ferramenta", default="wget", choices=sorted(FERRAMENTAS) + [CONTROLE])
+    ap.add_argument("--ferramenta", default="wget",
+                    choices=sorted(FERRAMENTAS) + [CONTROLE, SINGLEFILE])
     ap.add_argument("--fase", required=True, choices=FASES)
     ap.add_argument("--repeticoes", required=True, type=int, help="quantas vezes repetir cada página")
     ap.add_argument("--timeout", required=True, type=int,
@@ -376,6 +436,14 @@ def main():
 
     paginas = PAGINAS if args.pagina == "todas" else [args.pagina]
 
+    if args.ferramenta == SINGLEFILE:
+        if args.repeticoes != 1:
+            ap.error("captura manual: só existe uma captura de cada página, use --repeticoes 1")
+        repetidas = [p for p in paginas if ja_gravada(args.fase, args.cenario, SINGLEFILE, p)]
+        if repetidas:                       # recusa tudo, antes de rodar qualquer página
+            ap.error(f"já existe linha no CSV para {args.cenario}/{SINGLEFILE}/"
+                     f"{', '.join(repetidas)} na fase {args.fase}. Não vou gravar de novo.")
+
     PASTA_CAPTURAS.mkdir(exist_ok=True)
     with sync_playwright() as p:
         navegador = p.chromium.launch()
@@ -386,6 +454,11 @@ def main():
                     if args.ferramenta == CONTROLE:
                         n, pct, obs = executar_controle(navegador, pagina, args.fase)
                         print(f"controle #{n} {pagina}: diferença={pct}% obs='{obs}'")
+                    elif args.ferramenta == SINGLEFILE:
+                        n, pct, arq, css, obs = executar_singlefile(navegador, args.cenario,
+                                                                    pagina, args.fase)
+                        print(f"{args.cenario}/{SINGLEFILE}/{pagina} #{n}: diferença={pct}% "
+                              f"arquivos={arq} css={css}")
                     else:
                         n, pct, arq, css, obs = executar(navegador, args.cenario, args.ferramenta,
                                                          pagina, args.fase, args.timeout)
