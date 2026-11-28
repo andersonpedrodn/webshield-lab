@@ -26,13 +26,16 @@ Também grava cenarios/ambiente.txt com as versões das ferramentas.
 """
 import argparse
 import csv
+import os
 import platform
 import socket
 import subprocess
 import sys
-import time
+import threading
 from contextlib import contextmanager
 from datetime import datetime
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlparse
@@ -63,6 +66,8 @@ COLUNAS_CSV = ["data_hora", "fase", "cenario", "ferramenta", "pagina", "execucao
 FERRAMENTAS = {
     "wget": lambda url, pasta: ["wget", "-m", "-p", "-k", "-P", pasta, url],
     "httrack": lambda url, pasta: ["httrack", url, "-O", pasta],
+    # navegador headless (Playwright): salva o HTML renderizado e o que a página carregou
+    "headless": lambda url, pasta: [sys.executable, str(RAIZ / "clonar_headless.py"), url, pasta],
 }
 
 
@@ -97,8 +102,10 @@ def rodar_ferramenta(ferramenta, url, pasta, timeout):
         resultado = subprocess.run(
             comando,
             stdout=subprocess.DEVNULL,      # não precisamos do texto que a ferramenta imprime
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,         # guardamos o stderr só para explicar uma falha
             timeout=timeout,                # se passar disso, o subprocess mata a ferramenta
+            text=True,
+            errors="replace",               # caracteres estranhos não derrubam o script
         )
     except subprocess.TimeoutExpired:
         return None, "tempo esgotado"
@@ -106,7 +113,11 @@ def rodar_ferramenta(ferramenta, url, pasta, timeout):
         raise SystemExit(f"PARE: não achei o programa '{comando[0]}' no PATH.")
 
     if resultado.returncode != 0:
-        return resultado.returncode, f"{ferramenta} saiu com código {resultado.returncode}"
+        aviso = f"{ferramenta} saiu com código {resultado.returncode}"
+        ultimas = [l.strip() for l in resultado.stderr.strip().splitlines() if l.strip()][-3:]
+        if ultimas:                         # só as 3 últimas linhas, em texto curto
+            aviso += f" (stderr: {' | '.join(ultimas)[-300:]})"
+        return resultado.returncode, aviso
     return 0, ""
 
 
@@ -132,36 +143,70 @@ def porta_ocupada(porta):
         return s.connect_ex(("127.0.0.1", porta)) == 0   # 0 = conseguiu conectar
 
 
+# Assinaturas (primeiros bytes) dos arquivos sem extensão que sabemos reconhecer.
+ASSINATURAS = [
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+    (b"wOFF", "font/woff"),
+    (b"wOF2", "font/woff2"),
+]
+
+
+def tipo_pelos_bytes(caminho):
+    """Reconhece o tipo de um arquivo pelos primeiros bytes. Devolve None se não souber."""
+    try:
+        with open(caminho, "rb") as f:
+            inicio = f.read(512)
+    except OSError:
+        return None
+    for assinatura, tipo in ASSINATURAS:
+        if inicio.startswith(assinatura):
+            return tipo
+    texto = inicio.lstrip()
+    if texto.startswith(b"<svg") or (texto.startswith(b"<?xml") and b"<svg" in inicio):
+        return "image/svg+xml"
+    return None
+
+
+class ServidorDoClone(SimpleHTTPRequestHandler):
+    """Servidor de arquivos comum, mas arquivos SEM extensão têm o tipo reconhecido pelos bytes.
+
+    Arquivos com extensão seguem o comportamento normal do http.server.
+    """
+
+    def guess_type(self, path):
+        if not os.path.splitext(path)[1]:                   # sem extensão
+            tipo = tipo_pelos_bytes(path)
+            if tipo:
+                return tipo
+        return super().guess_type(path)
+
+    def log_message(self, *args):
+        pass                                                # sem log no terminal
+
+
 @contextmanager
 def servir_pasta(pasta, porta=PORTA_CLONE):
     """Serve `pasta` em 127.0.0.1:<porta> enquanto o bloco `with` roda.
 
-    O servidor é sempre encerrado no final, mesmo se der erro lá dentro.
+    O servidor roda numa thread deste mesmo programa e é sempre encerrado no
+    final, mesmo se der erro lá dentro.
     """
     if porta_ocupada(porta):
         raise SystemExit(f"PARE: a porta {porta} já está em uso. Feche o que está nela.")
 
-    servidor = subprocess.Popen(
-        [sys.executable, "-m", "http.server", str(porta), "--bind", "127.0.0.1",
-         "--directory", str(pasta)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    servidor = ThreadingHTTPServer(("127.0.0.1", porta),
+                                   partial(ServidorDoClone, directory=str(pasta)))
+    thread = threading.Thread(target=servidor.serve_forever, daemon=True)
+    thread.start()
     try:
-        for _ in range(50):                 # espera até 5 segundos a porta abrir
-            if porta_ocupada(porta):
-                break
-            time.sleep(0.1)
-        else:
-            raise SystemExit(f"PARE: o servidor do clone não abriu a porta {porta}.")
         yield                               # aqui o código de dentro do `with` roda
     finally:
-        servidor.terminate()                # encerra o servidor
-        servidor.wait(timeout=5)
-        for _ in range(50):                 # no Windows a porta pode demorar um pouco a liberar
-            if not porta_ocupada(porta):
-                break
-            time.sleep(0.1)
+        servidor.shutdown()                 # para de atender
+        servidor.server_close()             # libera a porta
+        thread.join(timeout=5)
 
 
 # ---------------------------------------------------------------- etapa 2 ---
